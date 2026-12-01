@@ -102,14 +102,14 @@ func FindBodyProblems(markup *Markup, body *Element, behaviors int) []Finding {
 		if _, popover := element.Attribute("popovertarget"); popover && element.Has("avatar") && element.Name == "button" {
 			accounts = append(accounts, element)
 		}
-		if element.Has("backlink") && !element.Has("backlink--up") && !element.Within(ParseSelector(".menu")) {
+		if element.Has("backlink") && !element.Has("backlink--up") && element.Within(ParseSelector(".navbar")) && !element.Within(ParseSelector(".menu")) {
 			backlinks = append(backlinks, element)
 		}
 	}
 	for _, account := range accounts {
 		for _, backlink := range backlinks {
 			if !account.Conditional && !backlink.Conditional && !account.ExclusiveWith(backlink) && !account.Within(ParseSelector("dialog")) && !backlink.Within(ParseSelector("dialog")) {
-				report(account.Line, "account button on a page with a back link (line %d): Patterns 2: the account button shows only on top-level pages", backlink.Line)
+				report(account.Line, "account button in a bar with a back link (line %d): Patterns 2: the account button shows in every bar but one with a back link", backlink.Line)
 			}
 		}
 	}
