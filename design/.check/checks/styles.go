@@ -698,6 +698,19 @@ func FindRuleProblems(rule StyleRule, placed map[string]string, designClasses ma
 			report("%s used in a product: Tokens: --base-* is never used by products", match)
 		}
 	}
+	position, top, tinted := "", "", false
+	for _, declaration := range rule.Declarations {
+		switch declaration.Property {
+		case "position":
+			position = declaration.Value
+		case "top":
+			top = declaration.Value
+		}
+		tinted = tinted || strings.Contains(declaration.Value, "var(--color-bar") || strings.Contains(declaration.Value, "var(--frost)")
+	}
+	if tinted && (position == "sticky" || position == "fixed") && (top == "0" || top == "0px") {
+		findings = append(findings, Finding{rule.Line, fmt.Sprintf("%s draws its own top bar: Patterns 2: the top bar is the design's .navbar", strings.TrimSpace(rule.Selector))})
+	}
 	var classes []string
 	for class := range restyled {
 		classes = append(classes, class)
