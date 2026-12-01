@@ -419,7 +419,15 @@
     document.addEventListener("keydown", function (event) {
         const invoker = event.target.closest && event.target.closest("[popovertarget]");
         const target = invoker && invoker.popoverTargetElement;
-        if (event.key !== "ArrowDown" || !target || !target.matches(".menu[popover]:not(:popover-open)")) return;
+        if (!target || !target.matches(".menu[popover]")) return;
+        if (target.matches(":popover-open:not(.menu--listbox)")) {
+            const items = menuItems(target);
+            const item = { ArrowDown: items[0], ArrowUp: items.at(-1) }[event.key];
+            if (!item) return;
+            event.preventDefault();
+            return item.focus();
+        }
+        if (event.key !== "ArrowDown" || target.matches(":popover-open")) return;
         event.preventDefault();
         menuInvoker = invoker;
         target.showPopover();
