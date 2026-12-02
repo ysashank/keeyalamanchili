@@ -9,13 +9,11 @@ import (
 var buttonTagPattern = regexp.MustCompile(`(?s)<(/?)([a-zA-Z][\w-]*)([^<>]*?)(/?)>`)
 var buttonClassPattern = regexp.MustCompile(`\bclass\s*=`)
 var voidElements = map[string]bool{"input": true, "area": true, "base": true, "col": true, "embed": true, "param": true, "track": true, "wbr": true, "br": true, "img": true, "hr": true, "meta": true, "link": true, "source": true, "path": true, "use": true, "circle": true}
-var smallForbidden = map[string]bool{"form": true, "list__row": true, "cell": true}
 
 var templateActionPattern = regexp.MustCompile(`\{\{-?\s*(if|with|range|block|define|else|end)\b`)
 
 type openElement struct {
 	Name     string
-	Classes  []string
 	Dialog   bool
 	PrevView int
 }
@@ -134,23 +132,6 @@ func FindButtonProblems(relative, markup string) []string {
 				problems = append(problems, fmt.Sprintf("%s:%d: second .btn--primary in one view: a view has one primary action", relative, line))
 			}
 		}
-		if has("btn--sm") {
-			for _, parent := range stack {
-				container := ""
-				if smallForbidden[parent.Name] {
-					container = parent.Name
-				}
-				for _, class := range parent.Classes {
-					if smallForbidden[class] {
-						container = "." + class
-					}
-				}
-				if container != "" {
-					problems = append(problems, fmt.Sprintf("%s:%d: .btn--sm inside %s: controls draw at 44px there", relative, line, container))
-					break
-				}
-			}
-		}
 		if visible[tag[8]:tag[9]] == "/" || voidElements[name] {
 			continue
 		}
@@ -159,7 +140,7 @@ func FindButtonProblems(relative, markup string) []string {
 		if dialog {
 			view = tag[0] + 1
 		}
-		stack = append(stack, openElement{name, classes, dialog, previousView})
+		stack = append(stack, openElement{name, dialog, previousView})
 	}
 	return problems
 }

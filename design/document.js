@@ -29,7 +29,7 @@
             block.className = "code-block";
             const button = document.createElement("button");
             button.type = "button";
-            button.className = "btn btn--icon btn--sm code-block__copy";
+            button.className = "btn btn--icon code-block__copy";
             button.setAttribute("aria-label", "Copy code");
             pre.id ||= "code-" + (index + 1);
             button.dataset.copy = pre.id;

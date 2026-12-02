@@ -53,7 +53,7 @@ var structureRules = []StructureRule{
 	{Match: ".reading", Tag: "p", Holds: ".reading__value, .reading__unit", Rule: "Reading: p.reading > .reading__value + .reading__unit"},
 	{Match: ".rings", Tag: "svg", Attributes: "viewBox=0 0 240 240", Rule: "Rings: svg.rings with viewBox 0 0 240 240"},
 	{Match: ".trend", Tag: "figure", Holds: ".trend__plot", Rule: "Trend: figure.trend > svg.trend__plot"},
-	{Match: ".thumbnail__more", Tag: "button", Classes: "btn btn--icon btn--sm", Rule: "Card: button.btn.btn--icon.btn--sm.thumbnail__more"},
+	{Match: ".thumbnail__more", Tag: "button", Classes: "btn btn--icon", Rule: "Card: button.btn.btn--icon.thumbnail__more"},
 	{Match: ".faces", Tag: "nav", Rule: "Faces: nav.faces > a.face"},
 	{Match: ".face", Tag: "a", Holds: ".avatar, .face__name", Rule: "Faces: a.face > .avatar + .face__name"},
 	{Match: ".avatar--add", Holds: "use[href$=#add]", Rule: "Avatar: --add with the add glyph"},
