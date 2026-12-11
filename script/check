@@ -1,0 +1,8 @@
+#!/bin/bash
+set -e
+cd "$(dirname "$0")/.."
+python3 script/pages.py .
+cd design
+shasum -a 256 --check --quiet checksums.txt
+diff <(sed "s/^[0-9a-f]*  //" checksums.txt | sort) <(find . -type f ! -name checksums.txt | sort)
+sh .check/check.sh "$(cd .. && pwd)"
