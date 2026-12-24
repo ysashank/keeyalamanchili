@@ -1,6 +1,5 @@
 theme: null
 exclude:
-  - design/checksums.txt
   - design/commit.txt
   - design/document.js
   - design/readme.md
