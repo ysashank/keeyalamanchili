@@ -20,14 +20,39 @@ type Design struct {
 	FreeParts  map[string]bool
 	Properties map[string]bool
 	Sizes      map[string]map[string]int
+	Sets       map[string]map[string]int
+	Holds      map[string]map[string]int
+	Drawn      []DrawnRule
+	Restates   map[string]bool
 }
 
-// How the design sizes an element on an axis: fixed from a token, a token floor, or from its content; none of them is open.
+// Sets holds, per class, the least specificity of the design rules that set each property on it, in any state; Holds the same for the rules that set it always.
+
+// DrawnRule is a design rule that styles an element by its place under a design class, not by a class of its own: the look and token sizes it owns there.
+type DrawnRule struct {
+	Selector complexSelector
+	Owned    []string
+}
+
+// How the design sizes an element on an axis: fixed from a token, clamped there with equal min- and max-, a token floor, or from its content; none of them is open. Exact marks a rule that names the axis itself, so a modifier's own size replaces its block's; inline marks a width an inline box takes from its content.
 const (
 	sizeContent = 1 << iota
 	sizeFloor
 	sizeFixed
+	sizeClamped
+	sizeExact
+	sizeInline
 )
+
+// Lower keeps in levels the least specificity seen for a class and property.
+func Lower(levels map[string]map[string]int, class, property string, specificity int) {
+	if levels[class] == nil {
+		levels[class] = map[string]int{}
+	}
+	if least, found := levels[class][property]; !found || specificity < least {
+		levels[class][property] = specificity
+	}
+}
 
 // SizeOf is how the design sizes an element of tag carrying class on axis; a tag's own rule speaks before the class's.
 func (design Design) SizeOf(tag, class, axis string) int {
@@ -48,7 +73,7 @@ func ReadDesign(directory string) (Design, error) {
 	if err != nil {
 		return Design{}, err
 	}
-	design := Design{CollectSelectorClasses(string(components)), map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]map[string]int{}}
+	design := Design{CollectSelectorClasses(string(components)), map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]map[string]int{}, map[string]map[string]int{}, map[string]map[string]int{}, nil, map[string]bool{}}
 	for _, match := range propertyDefinitionPattern.FindAllStringSubmatch(string(components), -1) {
 		design.Properties[match[1]] = true
 	}
@@ -56,27 +81,74 @@ func ReadDesign(directory string) (Design, error) {
 		design.Symbols[match[1]] = true
 	}
 	for _, rule := range ParseStyleRules(string(components), 1) {
+		values := map[string]string{}
+		var properties, owned []string
 		for _, declaration := range rule.Declarations {
-			axis, value := sizeAxes[declaration.Property], strings.TrimSpace(declaration.Value)
-			logical := map[string]string{"width": "inline-size", "height": "block-size"}[axis]
-			var state int
-			switch declaration.Property {
-			case axis, logical:
-				switch {
-				case strings.Contains(value, "var(--") || axis == "height" && strings.HasSuffix(value, "-content"):
-					state = sizeFixed
-				case strings.HasSuffix(value, "-content"):
-					state = sizeContent
-				}
-			case "min-" + axis, "min-" + logical:
-				if !sizeTokenPattern.MatchString(value) {
-					continue
-				}
-				state = sizeFloor
-			default:
+			value := strings.TrimSpace(declaration.Value)
+			values[declaration.Property] = value
+			properties = append(properties, declaration.Property)
+			if !IsLayout(declaration.Property, design.Properties) || sizeAxes[declaration.Property] != "" && strings.Contains(value, "var(--") {
+				owned = append(owned, declaration.Property)
+			}
+		}
+		for _, alternative := range SplitTopLevel(rule.Selector) {
+			selector, ok := parseComplex(alternative)
+			if strings.HasPrefix(rule.Selector, "@") || !ok {
 				continue
 			}
-			for _, alternative := range strings.Split(rule.Selector, ",") {
+			for _, declaration := range rule.Declarations {
+				if len(rule.Contexts) == 0 {
+					design.Restates[RestateKey(alternative, declaration.Property, declaration.Value)] = true
+				}
+			}
+			targets := FindTargets(LastCompound(alternative))
+			for _, target := range targets {
+				always := len(rule.Contexts) == 0 && strings.TrimSpace(alternative) == "."+target
+				for _, property := range properties {
+					Lower(design.Sets, target, property, selector.specificity)
+					if always {
+						Lower(design.Holds, target, property, selector.specificity)
+					}
+				}
+			}
+			if len(targets) == 0 && len(owned) > 0 && classSelectorPattern.MatchString(attributeBracketPattern.ReplaceAllString(alternative, "")) {
+				design.Drawn = append(design.Drawn, DrawnRule{DropPseudoElements(selector), owned})
+			}
+		}
+		for _, axis := range []string{"width", "height"} {
+			logical := map[string]string{"width": "inline-size", "height": "block-size"}[axis]
+			exact, set := values[axis]
+			if !set {
+				exact, set = values[logical]
+			}
+			minimum := values["min-"+axis]
+			if minimum == "" {
+				minimum = values["min-"+logical]
+			}
+			inline := axis == "width" && !set && strings.HasPrefix(values["display"], "inline-")
+			if !set && !sizeTokenPattern.MatchString(minimum) && !inline {
+				continue
+			}
+			state := 0
+			if values[axis] != "" || values[logical] != "" {
+				state = sizeExact
+			}
+			if inline {
+				state |= sizeInline
+			}
+			switch {
+			case strings.Contains(exact, "var(--") || axis == "height" && strings.HasSuffix(exact, "-content"):
+				state |= sizeFixed
+				if minimum == exact && (values["max-"+axis] == exact || values["max-"+logical] == exact) {
+					state |= sizeClamped
+				}
+			case strings.HasSuffix(exact, "-content"):
+				state |= sizeContent
+			}
+			if sizeTokenPattern.MatchString(minimum) {
+				state |= sizeFloor
+			}
+			for _, alternative := range SplitTopLevel(rule.Selector) {
 				alternative = strings.TrimSpace(alternative)
 				if strings.Contains(alternative, "::") || combinatorPattern.MatchString(parenthesesPattern.ReplaceAllString(alternative, "()")) {
 					continue
@@ -94,7 +166,7 @@ func ReadDesign(directory string) (Design, error) {
 				}
 			}
 		}
-		for _, alternative := range strings.Split(rule.Selector, ",") {
+		for _, alternative := range SplitTopLevel(rule.Selector) {
 			matches := classSelectorPattern.FindAllStringSubmatch(alternative, -1)
 			free := strings.ContainsAny(attributeBracketPattern.ReplaceAllString(alternative, ""), "+~")
 			for index, match := range matches {

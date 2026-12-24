@@ -15,7 +15,7 @@ func CheckRestyle(productDirectory, designDirectory string, exclusions []string)
 	err = WalkFiles(productDirectory, exclusions, map[string]bool{".css": true, ".html": true, ".tmpl": true}, func(relative, extension, text string) {
 		for _, rule := range ReadStyleRules(text, extension) {
 			var named, drawn []string
-			for _, alternative := range strings.Split(rule.Selector, ",") {
+			for _, alternative := range SplitTopLevel(rule.Selector) {
 				var here, landed []string
 				for _, match := range classSelectorPattern.FindAllStringSubmatch(alternative, -1) {
 					if IsDesignClass(match[1], design.Classes) {
@@ -30,13 +30,23 @@ func CheckRestyle(productDirectory, designDirectory string, exclusions []string)
 						own = true
 					}
 				}
+				inControl, underControl := false, false
+				if selector, ok := parseComplex(alternative); ok {
+					for at, part := range selector.parts[:len(selector.parts)-1] {
+						if IsControl(ReadCompound(part, design)) {
+							underControl = true
+							inControl = inControl || at == len(selector.parts)-2 && selector.parts[at+1].joint == '>'
+						}
+					}
+				}
 				tag := tagPattern.FindString(LastCompound(alternative))
-				if len(here) == 0 || own && len(landed) == 0 {
+				if len(here) == 0 {
 					continue
 				}
 				named = append(named, here...)
 				for _, declaration := range rule.Declarations {
-					if IsOwnedByDesign(declaration.Property, declaration.Value, tag, landed, design) {
+					specificity := AlternativeSpecificity(alternative, declaration.Value)
+					if underControl && IsHeldByControl(declaration.Property, NormalizeValue(declaration.Value), inControl) || !(own && len(landed) == 0) && IsOwnedByDesign(declaration.Property, declaration.Value, specificity, tag, landed, design) {
 						drawn = append(drawn, declaration.Property)
 					}
 				}
@@ -48,4 +58,23 @@ func CheckRestyle(productDirectory, designDirectory string, exclusions []string)
 	})
 	sort.Strings(problems)
 	return problems, err
+}
+
+// ReadCompound reads the tag and the design classes a compound names, those inside :is() and :where() among them, as IsControl takes them.
+func ReadCompound(compound compoundSelector, design Design) (string, []string, Design) {
+	tag, classes := "", []string{}
+	for _, simple := range compound.simples {
+		switch {
+		case simple.kind == 't':
+			tag = simple.name
+		case simple.kind == 'c' && IsDesignClass(simple.name, design.Classes):
+			classes = append(classes, simple.name)
+		case simple.kind == 'p' && (simple.name == "is" || simple.name == "where"):
+			for _, argument := range simple.args {
+				_, inner, _ := ReadCompound(argument.parts[len(argument.parts)-1], design)
+				classes = append(classes, inner...)
+			}
+		}
+	}
+	return tag, classes, design
 }
