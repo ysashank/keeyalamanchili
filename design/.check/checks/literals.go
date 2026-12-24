@@ -33,16 +33,18 @@ var closedProperties = map[string]bool{
 
 var allowedLengths = map[string]bool{"1px": true, "-1px": true}
 
+var sizeProperties = map[string]bool{"width": true, "min-width": true, "max-width": true, "height": true, "min-height": true, "max-height": true, "top": true, "right": true, "bottom": true, "left": true, "inset": true}
+
 var scannedExtensions = map[string]bool{".css": true, ".js": true, ".html": true, ".go": true, ".tmpl": true, ".svg": true, ".json": true}
 
-func CheckLiterals(root string, exclusions []string) ([]string, error) {
+func CheckLiterals(root string, exclusions []string, product bool) ([]string, error) {
 	var problems []string
 	err := WalkFiles(root, exclusions, scannedExtensions, func(relative, extension, text string) {
 		for index, line := range strings.Split(text, "\n") {
 			if strings.Contains(line, `name="theme-color"`) {
 				continue
 			}
-			for _, finding := range FindLiterals(extension, line) {
+			for _, finding := range FindLiterals(extension, line, product) {
 				problems = append(problems, fmt.Sprintf("%s:%d: %s", relative, index+1, finding))
 			}
 		}
@@ -73,7 +75,7 @@ func IsExcluded(relative string, exclusions []string) bool {
 	return false
 }
 
-func FindLiterals(extension, line string) []string {
+func FindLiterals(extension, line string, product bool) []string {
 	var findings []string
 	for _, match := range hexColorPattern.FindAllStringSubmatchIndex(line, -1) {
 		before := line[:match[0]+len(line[match[2]:match[3]])]
@@ -87,10 +89,10 @@ func FindLiterals(extension, line string) []string {
 	}
 	switch extension {
 	case ".css":
-		findings = append(findings, FindStyleLiterals(mediaConditionPattern.ReplaceAllString(line, ""))...)
+		findings = append(findings, FindStyleLiterals(mediaConditionPattern.ReplaceAllString(line, ""), product)...)
 	case ".html", ".tmpl", ".js":
 		for _, attribute := range styleAttributePattern.FindAllStringSubmatch(line, -1) {
-			findings = append(findings, FindStyleLiterals(attribute[1])...)
+			findings = append(findings, FindStyleLiterals(attribute[1], product)...)
 			if timelinePropertyPattern.MatchString(attribute[1]) {
 				findings = append(findings, "timeline in a style attribute: Principles 9 and 10: an inline style cannot carry the media and supports guard")
 			}
@@ -117,7 +119,7 @@ func FindBareHovers(extension, text string) []int {
 	return lines
 }
 
-func FindStyleLiterals(text string) []string {
+func FindStyleLiterals(text string, product bool) []string {
 	var findings []string
 	for _, declaration := range styleDeclarationPattern.FindAllStringSubmatch(text, -1) {
 		property, value := declaration[1], strings.TrimSpace(declaration[2])
@@ -127,20 +129,28 @@ func FindStyleLiterals(text string) []string {
 			}
 			continue
 		}
-		if strings.HasPrefix(property, "--") || !closedProperties[property] {
+		if strings.HasPrefix(property, "--") || !closedProperties[property] || product && sizeProperties[property] {
 			continue
 		}
-		for _, length := range lengthPattern.FindAllStringSubmatch(value, -1) {
-			literal := length[2] + length[3]
-			if number, _ := strconv.ParseFloat(length[2], 64); number != 0 && !allowedLengths[literal] {
-				findings = append(findings, property+" "+literal)
-			}
+		for _, literal := range FindRawLengths(value) {
+			findings = append(findings, property+" "+literal)
 		}
 		if (property == "font-weight" || property == "z-index" || property == "opacity" || property == "line-height") && numberPattern.MatchString(value) && value != "0" && value != "1" {
 			findings = append(findings, property+" "+value)
 		}
 	}
 	return findings
+}
+
+func FindRawLengths(value string) []string {
+	var literals []string
+	for _, length := range lengthPattern.FindAllStringSubmatch(value, -1) {
+		literal := length[2] + length[3]
+		if number, _ := strconv.ParseFloat(length[2], 64); number != 0 && !allowedLengths[literal] {
+			literals = append(literals, literal)
+		}
+	}
+	return literals
 }
 
 type TimerDelay struct {

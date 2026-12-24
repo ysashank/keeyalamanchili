@@ -11,6 +11,7 @@ import (
 	"strings"
 )
 
+var voidElements = map[string]bool{"input": true, "area": true, "base": true, "col": true, "embed": true, "param": true, "track": true, "wbr": true, "br": true, "img": true, "hr": true, "meta": true, "link": true, "source": true, "path": true, "use": true, "circle": true}
 var markupExtensions = map[string]bool{".html": true, ".tmpl": true, ".js": true, ".jsx": true, ".ts": true, ".tsx": true, ".go": true, ".py": true}
 var templateExtensions = map[string]bool{".html": true, ".tmpl": true}
 

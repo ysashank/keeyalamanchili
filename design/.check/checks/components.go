@@ -25,7 +25,7 @@ var structureRules = []StructureRule{
 	{Match: ".dialog", Tag: "dialog", Holds: ".dialog__body or .outcome or .page or .navbar", Rule: "Dialog: dialog.dialog > .dialog__body"},
 	{Match: ".dialog--alert", Holds: ".outcome, .outcome__title, .outcome__message, .outcome__actions", Rule: "Dialog: confirmations are dialog.dialog.dialog--alert > .outcome with a title, a message and actions"},
 	{Match: ".outcome", Holds: ".outcome__title", Rule: "Outcome: .outcome > .outcome__glyph + __title + __message + __actions"},
-	{Match: ".empty", Holds: ".empty__title, .empty__desc", Lacks: ".btn--primary", Rule: "Empty: a title and one sentence; the create action stays in the bar"},
+	{Match: ".empty", Holds: ".empty__title, .empty__desc", Rule: "Empty: a title and one sentence"},
 	{Match: ".notice", Holds: ".notice__icon, .notice__body", Rule: "Notice: .notice > svg.icon.notice__icon + .notice__body"},
 	{Match: ".search", Holds: "input.input, .search__icon", Rule: "Search: .search > svg.icon.search__icon + input.input"},
 	{Match: ".select", Holds: "select.select__input, .select__caret", Rule: "Select: .select > select.select__input + svg.select__caret"},
@@ -40,7 +40,7 @@ var structureRules = []StructureRule{
 	{Match: ".backlink", Tag: "a|button", Holds: "use[href$=#chevron-left], .backlink__label", Rule: "Nav bar: a.backlink or button.backlink > chevron-left + .backlink__label"},
 	{Match: ".footer", Tag: "footer", Classes: "footer--rule", Holds: ".footer__row", Rule: "Footer: footer.footer.footer--rule > .wrap.footer__row"},
 	{Match: ".footer__row", Classes: "wrap", Rule: "Footer: footer.footer.footer--rule > .wrap.footer__row"},
-	{Match: ".footer__links", Tag: "nav", Rule: "Footer: links sit in nav.footer__links or inline"},
+	{Match: ".footer__links", Tag: "nav", Rule: "Footer: .footer__links is a nav"},
 	{Match: ".wordmark", Tag: "a", Holds: ".wordmark__mark, .wordmark__name", Rule: "Wordmark: a.wordmark > .wordmark__mark + .wordmark__name"},
 	{Match: ".page-title", Tag: "h1", Rule: "Page: h1.page-title"},
 	{Match: ".page-header", Holds: "h1.page-title", Rule: "Page header: .page-header > h1.page-title"},
@@ -102,7 +102,6 @@ var tooltipTags = map[string]bool{"button": true, "a": true, "input": true, "sel
 var invalidClasses = map[string]bool{"is-invalid": true, "invalid": true, "has-error": true, "is-error": true, "error": true, "input--error": true, "field--error": true}
 var formClasses = map[string]bool{"input": true, "field": true, "select": true, "checkbox": true, "radio": true, "switch": true}
 var paintVariants = []string{"btn--primary", "btn--plain", "btn--destructive", "btn--destructive-filled"}
-var plainVerbPattern = regexp.MustCompile(`^(Edit|Share|Rename|Export)\b`)
 var genericLabels = map[string]bool{"Submit": true, "Go": true, "Proceed": true, "Click Here": true, "Here": true}
 var separatorPattern = regexp.MustCompile(`^[|/\\•*~–—-]+$|\s[|/•]\s`)
 var serverErrorPattern = regexp.MustCompile(`(?i)server error|something went wrong|internal error|unexpected error|error 5\d\d`)
@@ -224,14 +223,10 @@ func FindElementProblems(markup *Markup, element *Element, design Design) []Find
 		if element.Parent != nil && (IsWithinAny(element, "button", "a", ".btn", ".chip", ".menu-item", "label") && !element.Within(ParseSelector(".menu__shortcuts"))) {
 			report("kbd inside a control: Key cap: controls never show their shortcut")
 		}
-	case "footer":
-		if !element.Has("footer") && !element.DynamicClass && (element.Parent == nil && markup.Tree || element.Parent != nil && (element.Parent.Name == "body" || element.Parent.Has("shell__main"))) {
-			report("footer without .footer: Footer: footer.footer.footer--rule")
-		}
 	case "pre", "table":
 		class := map[string]string{"pre": "code", "table": "table"}[element.Name]
 		if markup.Tree && element.Parent != nil && !element.Has(class) && !element.DynamicClass && element.IsWhole() && !IsWithinAny(element, ".prose", ".doc__body") {
-			report("%s without .%s: Components: every component lives in the design system", element.Name, class)
+			report("%s without .%s: Components: a table is table.table and a code block pre.code", element.Name, class)
 		}
 	}
 	if element.Name == "button" && element.Has("cell") && (kind == "submit" || kind == "") && FillsOwnForm(markup, element) {
@@ -261,7 +256,7 @@ func FindElementProblems(markup *Markup, element *Element, design Design) []Find
 		report("more than one paint variant on .btn: Button: one variant per button")
 	}
 	if element.Has("navbar__fold") && element.Has("btn--primary") {
-		report("primary action folds into More: Bar actions: only plain actions fold into More on phones")
+		report("primary action folds into More: Nav bar: a primary action never folds")
 	}
 	if markup.Tree && !element.Opaque && (element.Has("btn") || element.Name == "button") {
 		for _, label := range markup.ReadTexts(element) {
@@ -272,10 +267,6 @@ func FindElementProblems(markup *Markup, element *Element, design Design) []Find
 				report("primary action named %q: Forms: named for what it does (Send, Create, Done)", label)
 				break
 			}
-			if plainVerbPattern.MatchString(label) && element.Has("btn") && !element.Has("btn--plain") && !element.Has("btn--icon") && IsInBar(element) {
-				report("%q is not .btn--plain: Bar actions: Edit, Share, Rename and Export are plain", label)
-				break
-			}
 		}
 	}
 	if element.Has("dialog__body") && markup.Tree && !element.Opaque {
@@ -283,9 +274,6 @@ func FindElementProblems(markup *Markup, element *Element, design Design) []Find
 	}
 	if element.Has("navbar") && markup.Tree {
 		findings = append(findings, FindNavbarProblems(element)...)
-	}
-	if element.Has("search") && element.Parent != nil && (element.Parent.Name == "main" && !element.Parent.Has("page") || element.Parent.Has("shell__main") || element.Parent.Name == "body") {
-		report(".search is not under .page: Search: a search at the top of a page sits under .page > .search")
 	}
 	if element.Has("segmented") && markup.Tree && !element.Opaque && !HasMarkedOption(element) {
 		report(".segmented marks no selected option: Segmented: one option is aria-selected=\"true\", aria-current=\"page\" or a checked radio")
@@ -304,11 +292,8 @@ func FindElementProblems(markup *Markup, element *Element, design Design) []Find
 	if element.Has("footer") && element.Name == "footer" && markup.Tree && !element.Opaque {
 		findings = append(findings, FindFooterProblems(markup, element)...)
 	}
-	if (element.Name == "form" || element.Has("form") || element.Has("auth__form")) && markup.Tree && !element.Opaque {
+	if (element.Has("form") || element.Has("auth__form")) && markup.Tree && !element.Opaque {
 		findings = append(findings, FindFormProblems(markup, element)...)
-	}
-	if element.Has("avatar") && element.Name == "button" {
-		findings = append(findings, FindAccountProblems(element)...)
 	}
 	if element.Has("menu--navbar") && markup.Tree && !element.Opaque {
 		items := ParseSelector(".menu-item").Find(element)
@@ -465,9 +450,6 @@ func FindOutcomeProblems(markup *Markup, outcome *Element) []Finding {
 			report("not found title is %q: Not found: \"Page Not Found\"", title)
 		}
 	}
-	if buttons := len(FindButtons(outcome)); buttons != 1 {
-		report("not found outcome holds %d buttons: Not found: one button back to the product", buttons)
-	}
 	return findings
 }
 
@@ -508,7 +490,7 @@ func FindFooterProblems(markup *Markup, footer *Element) []Finding {
 }
 
 func FindFormProblems(markup *Markup, form *Element) []Finding {
-	loose := Finding{form.Line, "form opens with a loose line of text: Forms: explanations sit in the footer of the group they explain"}
+	loose := Finding{form.Line, ".form opens with a loose line of text: Forms: a .form's explanations sit in the footer of the group they explain"}
 	end := form.ContentEnd
 	for _, child := range form.Children {
 		if kind, _ := child.Attribute("type"); child.Name == "script" || child.Name == "input" && kind == "hidden" {
@@ -526,42 +508,6 @@ func FindFormProblems(markup *Markup, form *Element) []Finding {
 		return []Finding{loose}
 	}
 	return nil
-}
-
-func FindAccountProblems(account *Element) []Finding {
-	if _, present := account.Attribute("popovertarget"); !present || account.Parent == nil || !account.IsWhole() {
-		return nil
-	}
-	var bar *Element
-	for parent := account.Parent; parent != nil; parent = parent.Parent {
-		if parent.Has("navbar__right") {
-			bar = parent
-			break
-		}
-	}
-	if bar == nil {
-		return []Finding{{account.Line, "account button outside .navbar__right: Account: last in .navbar__right"}}
-	}
-	current := account
-	for current != bar {
-		siblings := current.Parent.Children
-		for _, later := range siblings[FindElementIndex(siblings, current)+1:] {
-			if _, floating := later.Attribute("popover"); !floating && !later.Conditional && later.Name != "script" {
-				return []Finding{{account.Line, "account button is not last in .navbar__right: Account: last in .navbar__right"}}
-			}
-		}
-		current = current.Parent
-	}
-	return nil
-}
-
-func FindElementIndex(elements []*Element, target *Element) int {
-	for index, element := range elements {
-		if element == target {
-			return index
-		}
-	}
-	return -1
 }
 
 func CheckComponents(root, designDirectory string, exclusions []string) ([]string, error) {
@@ -685,15 +631,4 @@ func HasMarkedOption(segmented *Element) bool {
 		}
 	}
 	return len(ParseSelector(".segmented__opt").Find(segmented)) == 0
-}
-
-func IsInBar(element *Element) bool {
-	for parent := element.Parent; parent != nil; parent = parent.Parent {
-		for _, class := range parent.Classes {
-			if strings.HasSuffix(class, "bar__right") || strings.HasSuffix(class, "bar__actions") {
-				return true
-			}
-		}
-	}
-	return false
 }

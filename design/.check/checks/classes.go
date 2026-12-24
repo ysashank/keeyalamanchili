@@ -14,10 +14,29 @@ var bemPattern = regexp.MustCompile(`\.([a-z][a-z0-9]*(?:(?:--|__|-)[a-z0-9]+)*(
 var attributeBracketPattern = regexp.MustCompile(`\[[^\]]*\]`)
 
 type Design struct {
-	Classes   map[string]bool
-	Symbols   map[string]bool
-	Contexts  map[string]map[string]bool
-	FreeParts map[string]bool
+	Classes    map[string]bool
+	Symbols    map[string]bool
+	Contexts   map[string]map[string]bool
+	FreeParts  map[string]bool
+	Properties map[string]bool
+	Sizes      map[string]map[string]int
+}
+
+// How the design sizes an element on an axis: fixed from a token, a token floor, or from its content; none of them is open.
+const (
+	sizeContent = 1 << iota
+	sizeFloor
+	sizeFixed
+)
+
+// SizeOf is how the design sizes an element of tag carrying class on axis; a tag's own rule speaks before the class's.
+func (design Design) SizeOf(tag, class, axis string) int {
+	for _, key := range []string{tag + "." + class, "." + class} {
+		if state, found := design.Sizes[key][axis]; found {
+			return state
+		}
+	}
+	return 0
 }
 
 func ReadDesign(directory string) (Design, error) {
@@ -29,11 +48,52 @@ func ReadDesign(directory string) (Design, error) {
 	if err != nil {
 		return Design{}, err
 	}
-	design := Design{CollectSelectorClasses(string(components)), map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}}
+	design := Design{CollectSelectorClasses(string(components)), map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]map[string]int{}}
+	for _, match := range propertyDefinitionPattern.FindAllStringSubmatch(string(components), -1) {
+		design.Properties[match[1]] = true
+	}
 	for _, match := range symbolPattern.FindAllStringSubmatch(string(icons), -1) {
 		design.Symbols[match[1]] = true
 	}
 	for _, rule := range ParseStyleRules(string(components), 1) {
+		for _, declaration := range rule.Declarations {
+			axis, value := sizeAxes[declaration.Property], strings.TrimSpace(declaration.Value)
+			logical := map[string]string{"width": "inline-size", "height": "block-size"}[axis]
+			var state int
+			switch declaration.Property {
+			case axis, logical:
+				switch {
+				case strings.Contains(value, "var(--") || axis == "height" && strings.HasSuffix(value, "-content"):
+					state = sizeFixed
+				case strings.HasSuffix(value, "-content"):
+					state = sizeContent
+				}
+			case "min-" + axis, "min-" + logical:
+				if !sizeTokenPattern.MatchString(value) {
+					continue
+				}
+				state = sizeFloor
+			default:
+				continue
+			}
+			for _, alternative := range strings.Split(rule.Selector, ",") {
+				alternative = strings.TrimSpace(alternative)
+				if strings.Contains(alternative, "::") || combinatorPattern.MatchString(parenthesesPattern.ReplaceAllString(alternative, "()")) {
+					continue
+				}
+				tag := tagPattern.FindString(alternative)
+				for _, target := range FindTargets(alternative) {
+					if strings.HasPrefix(target, "#") {
+						continue
+					}
+					key := tag + "." + target
+					if design.Sizes[key] == nil {
+						design.Sizes[key] = map[string]int{}
+					}
+					design.Sizes[key][axis] |= state
+				}
+			}
+		}
 		for _, alternative := range strings.Split(rule.Selector, ",") {
 			matches := classSelectorPattern.FindAllStringSubmatch(alternative, -1)
 			free := strings.ContainsAny(attributeBracketPattern.ReplaceAllString(alternative, ""), "+~")

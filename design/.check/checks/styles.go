@@ -27,14 +27,23 @@ var importConditionPattern = regexp.MustCompile(`(?i)\blayer\b(?:\([^)]*\))?|\bs
 var fontLengthPattern = regexp.MustCompile(`(?i)\d(?:px|r?em|ex|ch|lh|pt|pc|cm|mm|in|%)(?:\W|$)|var\(--text-`)
 var parenthesesPattern = regexp.MustCompile(`\([^)]*\)`)
 var combinatorPattern = regexp.MustCompile(`[\s>+~]+`)
+var tagPattern = regexp.MustCompile(`^[A-Za-z][\w-]*`)
 
 var sizeAdjustProperties = map[string]bool{"text-size-adjust": true, "-webkit-text-size-adjust": true, "-moz-text-size-adjust": true, "-ms-text-size-adjust": true, "font-size-adjust": true, "size-adjust": true}
 var tokenPrefixes = []string{"--color-", "--space-", "--text-", "--radius-", "--size-", "--width-", "--shadow-", "--z-", "--duration-", "--delay-", "--ease-", "--opacity-", "--font-", "--weight-", "--leading-", "--tracking-", "--page-", "--card-", "--frost", "--press-", "--reading-", "--scale-", "--ratio-", "--drift-"}
 var colorProperties = map[string]bool{"color": true, "background-color": true, "border-color": true, "outline-color": true, "fill": true, "stroke": true, "caret-color": true, "accent-color": true, "text-decoration-color": true, "border-top-color": true, "border-right-color": true, "border-bottom-color": true, "border-left-color": true}
 var lengthProperties = map[string]bool{"font-size": true, "margin": true, "margin-top": true, "margin-right": true, "margin-bottom": true, "margin-left": true, "padding": true, "padding-top": true, "padding-right": true, "padding-bottom": true, "padding-left": true, "gap": true, "row-gap": true, "column-gap": true, "width": true, "height": true, "min-width": true, "min-height": true, "max-width": true, "max-height": true, "border-radius": true, "letter-spacing": true, "z-index": true, "opacity": true}
 var profileColors = map[string]bool{"--page-background": true, "--card-border-color": true}
-var layoutProperties = map[string]bool{"width": true, "min-width": true, "max-width": true, "height": true, "min-height": true, "max-height": true, "display": true, "position": true, "order": true, "top": true, "right": true, "bottom": true, "left": true, "gap": true, "row-gap": true, "column-gap": true, "text-align": true, "aspect-ratio": true}
+var layoutProperties = map[string]bool{"width": true, "min-width": true, "max-width": true, "height": true, "min-height": true, "max-height": true, "inline-size": true, "min-inline-size": true, "max-inline-size": true, "block-size": true, "min-block-size": true, "max-block-size": true, "display": true, "position": true, "order": true, "top": true, "right": true, "bottom": true, "left": true, "gap": true, "row-gap": true, "column-gap": true, "text-align": true, "aspect-ratio": true}
 var layoutPrefixes = []string{"margin", "flex", "grid", "align-", "justify-", "place-", "inset"}
+var sizeAxes = map[string]string{"width": "width", "min-width": "width", "max-width": "width", "inline-size": "width", "min-inline-size": "width", "max-inline-size": "width", "height": "height", "min-height": "height", "max-height": "height", "block-size": "height", "min-block-size": "height", "max-block-size": "height", "aspect-ratio": "both"}
+var idSelectorPattern = regexp.MustCompile(`#([A-Za-z_][\w-]*)`)
+var flexProperties = map[string]bool{"flex": true, "flex-grow": true, "flex-shrink": true, "flex-basis": true}
+var containerProperties = map[string]bool{"flex-direction": true, "flex-wrap": true, "flex-flow": true, "align-items": true, "align-content": true, "justify-content": true, "justify-items": true, "place-items": true, "place-content": true, "gap": true, "row-gap": true, "column-gap": true, "grid-template": true, "grid-template-columns": true, "grid-template-rows": true, "grid-template-areas": true, "grid-auto-flow": true, "grid-auto-columns": true, "grid-auto-rows": true}
+var sizeTokenPattern = regexp.MustCompile(`^var\(--size-[\w-]+\)$`)
+var sizeKeywordPattern = regexp.MustCompile(`^(0|auto|none|stretch|-webkit-fill-available|fit-content|max-content|min-content|[\d.]+%)$`)
+var boxlessDisplays = map[string]bool{"inline": true, "inline flow": true, "flow inline": true, "initial": true, "inherit": true, "unset": true, "revert": true, "revert-layer": true}
+var propertyDefinitionPattern = regexp.MustCompile(`(--[A-Za-z][\w-]*)\s*:`)
 var outlineNonePattern = regexp.MustCompile(`^(none|0|0px|0 none)\b`)
 var baseReferencePattern = regexp.MustCompile(`--base-[\w-]+`)
 
@@ -141,7 +150,14 @@ func ParseStyleRules(css string, firstLine int) []StyleRule {
 				for _, open := range stack {
 					contexts = append(contexts, open.prelude)
 				}
-				block.rule = &StyleRule{Selector: prelude, Line: line(start + len(css[start:index]) - len(strings.TrimLeft(css[start:index], " \t\r\n"))), Contexts: contexts}
+				selector := prelude
+				for open := len(stack) - 1; open >= 0; open-- {
+					if stack[open].rule != nil {
+						selector = NestSelector(stack[open].rule.Selector, prelude)
+						break
+					}
+				}
+				block.rule = &StyleRule{Selector: selector, Line: line(start + len(css[start:index]) - len(strings.TrimLeft(css[start:index], " \t\r\n"))), Contexts: contexts}
 			}
 			stack = append(stack, block)
 			start = index + 1
@@ -162,8 +178,11 @@ func ParseStyleRules(css string, firstLine int) []StyleRule {
 	return rules
 }
 
-func IsLayoutProperty(property string) bool {
-	if layoutProperties[property] || strings.HasPrefix(property, "--") {
+func IsLayout(property string, designProperties map[string]bool) bool {
+	if strings.HasPrefix(property, "--") {
+		return !designProperties[property]
+	}
+	if layoutProperties[property] {
 		return true
 	}
 	for _, prefix := range layoutPrefixes {
@@ -172,6 +191,122 @@ func IsLayoutProperty(property string) bool {
 		}
 	}
 	return false
+}
+
+// IsOwnedByDesign says whether property, set to value on an element of tag carrying design classes, would change its look, drop its box, or change a size the design sets or what an element of that size holds.
+func IsOwnedByDesign(property, value, tag string, classes []string, design Design) bool {
+	if !IsLayout(property, design.Properties) {
+		return true
+	}
+	value = strings.Join(strings.Fields(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "!important"))), " ")
+	if property == "display" && (boxlessDisplays[value] || strings.HasPrefix(value, "contents")) {
+		return true
+	}
+	states := map[string]int{"width": 0, "height": 0}
+	for _, class := range classes {
+		block, _, _ := strings.Cut(class, "--")
+		for axis := range states {
+			states[axis] |= design.SizeOf(tag, class, axis) | design.SizeOf(tag, block, axis)
+		}
+	}
+	width, height := states["width"]&sizeFixed != 0, states["height"]&sizeFixed != 0
+	switch axis := sizeAxes[property]; {
+	case axis == "both":
+		return width || height
+	case axis != "":
+		return states[axis]&sizeFixed != 0 || states[axis]&sizeFloor != 0 && strings.HasPrefix(property, "min-") || states[axis]&sizeContent != 0 && !sizeKeywordPattern.MatchString(value)
+	case flexProperties[property]:
+		return width && height
+	case containerProperties[property]:
+		return width || height
+	}
+	return false
+}
+
+func IsDesignClass(class string, designClasses map[string]bool) bool {
+	return designClasses[class] && !strings.HasPrefix(class, "is-")
+}
+
+// LastCompound is the last compound of a selector, with what its parentheses hold.
+func LastCompound(alternative string) string {
+	alternative = strings.TrimSpace(alternative)
+	depth, start := 0, 0
+	for index, character := range alternative {
+		switch character {
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		case ' ', '>', '+', '~':
+			if depth == 0 {
+				start = index + 1
+			}
+		}
+	}
+	return alternative[start:]
+}
+
+// FindTargets lists the classes, and the ids as #id, that a compound selects, reading into :is() and :where() and never into :not() or :has().
+func FindTargets(compound string) []string {
+	for _, name := range []string{":not(", ":has("} {
+		for start := strings.Index(compound, name); start >= 0; start = strings.Index(compound, name) {
+			depth, end := 0, len(compound)
+			for index := start + len(name) - 1; index < len(compound); index++ {
+				if compound[index] == '(' {
+					depth++
+				} else if compound[index] == ')' {
+					if depth--; depth == 0 {
+						end = index + 1
+						break
+					}
+				}
+			}
+			compound = compound[:start] + compound[end:]
+		}
+	}
+	var targets []string
+	for _, match := range classSelectorPattern.FindAllStringSubmatch(compound, -1) {
+		targets = append(targets, match[1])
+	}
+	for _, match := range idSelectorPattern.FindAllStringSubmatch(compound, -1) {
+		targets = append(targets, "#"+match[1])
+	}
+	return targets
+}
+
+type Placement struct {
+	At    string
+	Seats []Seat
+}
+
+// Seat is one element a product class or id sits on: its tag and design classes.
+type Seat struct {
+	Tag    string
+	Design []string
+}
+
+func FindSeat(element *Element, designClasses map[string]bool) Seat {
+	seat := Seat{Tag: element.Name}
+	for _, class := range element.Classes {
+		if IsDesignClass(class, designClasses) {
+			seat.Design = append(seat.Design, class)
+		}
+	}
+	return seat
+}
+
+// NestSelector resolves a nested rule's selector against its parent's, the parent kept whole in :is().
+func NestSelector(parent, nested string) string {
+	var alternatives []string
+	for _, alternative := range strings.Split(nested, ",") {
+		alternative = strings.TrimSpace(alternative)
+		if strings.Contains(alternative, "&") {
+			alternatives = append(alternatives, strings.ReplaceAll(alternative, "&", ":is("+parent+")"))
+		} else {
+			alternatives = append(alternatives, ":is("+parent+") "+alternative)
+		}
+	}
+	return strings.Join(alternatives, ", ")
 }
 
 func FindLastCompound(alternative string) string {
@@ -196,7 +331,7 @@ func CheckStyles(root, designDirectory string, exclusions []string) ([]string, e
 	var sources []StyleSource
 	var links []StyleLink
 	var pages []*Markup
-	placed := map[string]string{}
+	placed := map[string]Placement{}
 	var problems []string
 	err = WalkFiles(root, exclusions, extensions, func(relative, extension, text string) {
 		source := StyleSource{Relative: relative, Text: text}
@@ -218,13 +353,22 @@ func CheckStyles(root, designDirectory string, exclusions []string) ([]string, e
 						source.Inline = append(source.Inline, rule)
 					}
 				}
-				for _, product := range FindProductClasses(element, design.Classes) {
-					if placed[product] == "" && HasDesignClass(element, design.Classes) {
-						placed[product] = fmt.Sprintf("%s:%d", relative, element.Line)
+				if HasDesignClass(element, design.Classes) {
+					targets := FindProductClasses(element, design.Classes)
+					if id, present := element.Attribute("id"); present && id != "" {
+						targets = append(targets, "#"+id)
+					}
+					for _, target := range targets {
+						placement, found := placed[target]
+						if !found {
+							placement.At = fmt.Sprintf("%s:%d", relative, element.Line)
+						}
+						placement.Seats = append(placement.Seats, FindSeat(element, design.Classes))
+						placed[target] = placement
 					}
 				}
 			}
-			problems = append(problems, ReportFindings(relative, FindInlineStyleProblems(markup, design.Classes))...)
+			problems = append(problems, ReportFindings(relative, FindInlineStyleProblems(markup, design))...)
 		}
 		sources = append(sources, source)
 	})
@@ -250,7 +394,7 @@ func CheckStyles(root, designDirectory string, exclusions []string) ([]string, e
 	for _, source := range sources {
 		var findings []Finding
 		for _, rule := range source.Rules {
-			findings = append(findings, FindRuleProblems(rule, placed, design.Classes)...)
+			findings = append(findings, FindRuleProblems(rule, placed, design)...)
 		}
 		if !strings.HasSuffix(source.Relative, ".css") {
 			findings = append(findings, FindScriptProblems(source.Text)...)
@@ -609,17 +753,22 @@ func HasDesignClass(element *Element, designClasses map[string]bool) bool {
 	return false
 }
 
-func FindInlineStyleProblems(markup *Markup, designClasses map[string]bool) []Finding {
+func FindInlineStyleProblems(markup *Markup, design Design) []Finding {
 	var findings []Finding
 	for _, element := range markup.Elements {
 		value, present := element.Attribute("style")
-		if !present || !HasDesignClass(element, designClasses) || strings.Contains(value, markupDynamic) || strings.Contains(value, "${") {
+		if !present || !HasDesignClass(element, design.Classes) || strings.Contains(value, markupDynamic) || strings.Contains(value, "${") {
 			continue
 		}
 		for _, rule := range ParseStyleRules("x{"+value+"}", element.Line) {
 			for _, declaration := range rule.Declarations {
-				if !IsLayoutProperty(declaration.Property) {
-					findings = append(findings, Finding{element.Line, fmt.Sprintf("inline %s on a design element: Principles 11: a product sets layout only (margin, flex, grid, width) on a design element", declaration.Property)})
+				if seat := FindSeat(element, design.Classes); IsOwnedByDesign(declaration.Property, declaration.Value, seat.Tag, seat.Design, design) {
+					findings = append(findings, Finding{element.Line, fmt.Sprintf("inline %s on a design element: %s", declaration.Property, layoutOnly)})
+				}
+				for _, literal := range FindRawLengths(declaration.Value) {
+					if sizeProperties[declaration.Property] {
+						findings = append(findings, Finding{element.Line, fmt.Sprintf("inline %s %s on a design element: %s", declaration.Property, literal, rawSize)})
+					}
 				}
 			}
 		}
@@ -627,7 +776,10 @@ func FindInlineStyleProblems(markup *Markup, designClasses map[string]bool) []Fi
 	return findings
 }
 
-func FindRuleProblems(rule StyleRule, placed map[string]string, designClasses map[string]bool) []Finding {
+const layoutOnly = "Principles 11: on a design element a product sets only layout, never its look or a size the design sets, nor what an element of that size holds"
+const rawSize = "Principles 4: a raw size is free only on a product's own elements"
+
+func FindRuleProblems(rule StyleRule, placed map[string]Placement, design Design) []Finding {
 	var findings []Finding
 	inForced, inMotion := false, false
 	for _, context := range rule.Contexts {
@@ -635,17 +787,32 @@ func FindRuleProblems(rule StyleRule, placed map[string]string, designClasses ma
 		inMotion = inMotion || strings.Contains(context, "no-preference")
 	}
 	restyled := map[string][]string{}
+	own := true
+	for _, alternative := range strings.Split(rule.Selector, ",") {
+		for _, target := range FindTargets(LastCompound(alternative)) {
+			_, shared := placed[target]
+			own = own && !shared && !IsDesignClass(target, design.Classes)
+		}
+	}
 	for _, declaration := range rule.Declarations {
 		property, value := declaration.Property, declaration.Value
 		for _, alternative := range strings.Split(rule.Selector, ",") {
-			for _, match := range classSelectorPattern.FindAllStringSubmatch(FindLastCompound(alternative), -1) {
-				if _, shared := placed[match[1]]; shared && !IsLayoutProperty(property) {
-					restyled[match[1]] = append(restyled[match[1]], property)
+			for _, target := range FindTargets(LastCompound(alternative)) {
+				for _, seat := range placed[target].Seats {
+					if IsOwnedByDesign(property, value, seat.Tag, seat.Design, design) {
+						restyled[target] = append(restyled[target], property)
+						break
+					}
 				}
 			}
 		}
 		report := func(format string, arguments ...any) {
 			findings = append(findings, Finding{declaration.Line, fmt.Sprintf(format, arguments...)})
+		}
+		if !own && sizeProperties[property] {
+			for _, literal := range FindRawLengths(value) {
+				report("%s %s on a design element: %s", property, literal, rawSize)
+			}
 		}
 		for _, alternative := range strings.Split(rule.Selector, ",") {
 			alternative = strings.TrimSpace(alternative)
@@ -661,6 +828,9 @@ func FindRuleProblems(rule StyleRule, placed map[string]string, designClasses ma
 				report("%s draws focus with box-shadow: Principles 3: one focus recipe, focus is an outline", alternative)
 			}
 		}
+		if property == "zoom" {
+			report("zoom: Principles 8: one size on every device")
+		}
 		if property == "box-sizing" && value == "content-box" {
 			report("box-sizing content-box: Components: every element is border-box")
 		}
@@ -671,13 +841,13 @@ func FindRuleProblems(rule StyleRule, placed map[string]string, designClasses ma
 			report("scroll-behavior smooth outside prefers-reduced-motion: no-preference: Principles 10: reduced motion stops all movement")
 		}
 		if property == "color-scheme" && (!strings.Contains(value, "light") || !strings.Contains(value, "dark") || strings.Contains(value, "only")) {
-			report("color-scheme %s: Patterns 9: light and dark follow the system", value)
+			report("color-scheme %s: Patterns 5: light and dark follow the system", value)
 		}
 		if strings.HasPrefix(property, "--") {
 			for _, prefix := range tokenPrefixes {
 				if strings.HasPrefix(property, prefix) {
 					if strings.HasPrefix(property, "--page-") || strings.HasPrefix(property, "--card-") {
-						report("%s set by a product class: Principles 11: a profile choice is the design's, a product does not restyle it", property)
+						report("%s set by a product class: Principles 11: a product's character is its profile", property)
 					} else {
 						report("%s defined in product CSS: Principles 4 and 5: a value that is not a token does not exist, one name has one meaning", property)
 					}
@@ -698,26 +868,17 @@ func FindRuleProblems(rule StyleRule, placed map[string]string, designClasses ma
 			report("%s used in a product: Tokens: --base-* is never used by products", match)
 		}
 	}
-	position, top, tinted := "", "", false
-	for _, declaration := range rule.Declarations {
-		switch declaration.Property {
-		case "position":
-			position = declaration.Value
-		case "top":
-			top = declaration.Value
+	var targets []string
+	for target := range restyled {
+		targets = append(targets, target)
+	}
+	sort.Strings(targets)
+	for _, target := range targets {
+		name := target
+		if !strings.HasPrefix(target, "#") {
+			name = "." + target
 		}
-		tinted = tinted || strings.Contains(declaration.Value, "var(--color-bar") || strings.Contains(declaration.Value, "var(--frost)")
-	}
-	if tinted && (position == "sticky" || position == "fixed") && (top == "0" || top == "0px") {
-		findings = append(findings, Finding{rule.Line, fmt.Sprintf("%s draws its own top bar: Patterns 2: the top bar is the design's .navbar", strings.TrimSpace(rule.Selector))})
-	}
-	var classes []string
-	for class := range restyled {
-		classes = append(classes, class)
-	}
-	sort.Strings(classes)
-	for _, class := range classes {
-		findings = append(findings, Finding{rule.Line, fmt.Sprintf(".%s sets %s on a design element (%s): Principles 11: a product class on a design element sets layout only (margin, flex, grid, width)", class, strings.Join(Deduplicate(restyled[class]), ", "), placed[class])})
+		findings = append(findings, Finding{rule.Line, fmt.Sprintf("%s sets %s on a design element (%s): %s", name, strings.Join(Deduplicate(restyled[target]), ", "), placed[target].At, layoutOnly)})
 	}
 	return findings
 }

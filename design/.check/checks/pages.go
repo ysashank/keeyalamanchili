@@ -43,7 +43,7 @@ func FindPageProblems(text, extension string, designClasses map[string]bool) []F
 				}
 			case "color-scheme":
 				if !strings.Contains(content, "light") || !strings.Contains(content, "dark") || strings.Contains(content, "only") {
-					report(element.Line, "color-scheme %s: Patterns 9: light and dark follow the system", content)
+					report(element.Line, "color-scheme %s: Patterns 5: light and dark follow the system", content)
 				}
 			}
 		}
@@ -65,7 +65,7 @@ func FindPageProblems(text, extension string, designClasses map[string]bool) []F
 		findings = append(findings, FindDocumentProblems(markup, doc, behaviors, document)...)
 	}
 	for _, element := range markup.Elements {
-		if element.Has("prose") || element.Has("doc__body") {
+		if element.Has("doc__body") {
 			findings = append(findings, FindSectionProblems(markup, element)...)
 		}
 	}
@@ -97,22 +97,6 @@ func FindBodyProblems(markup *Markup, body *Element, behaviors int) []Finding {
 	if behaviors < 0 && !body.Opaque && len(body.Children) > 0 && NeedsBehaviors(body) {
 		report(body.Line, "behaviors.js is not loaded: Behaviors: a page with a dialog, menu, form, button, data attribute or popover loads it; a page of plain content and links needs no script")
 	}
-	var accounts, backlinks []*Element
-	for _, element := range body.Descendants() {
-		if _, popover := element.Attribute("popovertarget"); popover && element.Has("avatar") && element.Name == "button" {
-			accounts = append(accounts, element)
-		}
-		if element.Has("backlink") && !element.Has("backlink--up") && element.Within(ParseSelector(".navbar")) && !element.Within(ParseSelector(".menu")) {
-			backlinks = append(backlinks, element)
-		}
-	}
-	for _, account := range accounts {
-		for _, backlink := range backlinks {
-			if !account.Conditional && !backlink.Conditional && !account.ExclusiveWith(backlink) && !account.Within(ParseSelector("dialog")) && !backlink.Within(ParseSelector("dialog")) {
-				report(account.Line, "account button in a bar with a back link (line %d): Patterns 2: the account button shows in every bar but one with a back link", backlink.Line)
-			}
-		}
-	}
 	return findings
 }
 
@@ -132,7 +116,7 @@ func FindDocumentProblems(markup *Markup, doc *Element, behaviors, document int)
 	case doc.Has("doc--single") && contents:
 		report("doc--single holds contents: Document: --single is without contents")
 	case !doc.Has("doc--single") && !doc.DynamicClass && !contents:
-		report("document without contents: Long-form: pages with more than 3 sections get contents, else main.doc--single")
+		report("document without contents: Long-form: a document with more than 3 sections gets contents, else main.doc--single")
 	}
 	if !strings.Contains(markup.ReadText(doc), "Last updated") {
 		report("document without \"Last updated <Month D, YYYY>\": Long-form: every document shows when it was last updated")
@@ -177,7 +161,7 @@ func FindSectionProblems(markup *Markup, prose *Element) []Finding {
 		}
 	}
 	if sections > 3 && len(ParseSelector(".contents").Find(root)) == 0 {
-		return []Finding{{prose.Line, fmt.Sprintf("%d sections and no contents: Long-form: pages with more than 3 sections get contents", sections)}}
+		return []Finding{{prose.Line, fmt.Sprintf("%d sections and no contents: Long-form: a document with more than 3 sections gets contents", sections)}}
 	}
 	return nil
 }

@@ -76,6 +76,6 @@ def bar(name):
 
 
 if os.path.isfile(os.path.join(ROOT, "404.html")) and os.path.isfile(os.path.join(ROOT, "index.html")) and bar("404.html") != bar("index.html"):
-    problems.append("404.html must have the nav bar of index.html (design Pattern 2): same header, links to /#section and /")
+    problems.append("404.html must have the nav bar of index.html: same header, links to /#section and /")
 print("\n".join(problems) or f"{pages} pages pass")
 sys.exit(1 if problems else 0)
