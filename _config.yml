@@ -1,11 +1,8 @@
 theme: null
 exclude:
-  - design/.check
   - design/checksums.txt
   - design/commit.txt
-  - design/components.css
   - design/document.js
-  - design/profile.css
   - design/readme.md
   - design/tokens
   - design/voice.md

@@ -1,3 +1,4 @@
+@layer app{
 /* Keerthana Yalamanchili: one page, laid out for a hiring reader. Values come from the design tokens. */
 
 /* First screen */
@@ -130,3 +131,4 @@
 .reach div{display:grid;grid-template-columns:var(--space-64) minmax(0,1fr);align-items:baseline;gap:var(--space-16);padding-top:var(--space-12);border-top:var(--size-hairline) solid var(--color-hairline);}
 .reach dt{color:var(--color-text-secondary);font-size:var(--text-15);}
 .reach dd{margin:0;overflow-wrap:anywhere;}
+}
